@@ -434,7 +434,7 @@ function show(pane,title){
 }
 function hide(restore=true){
  if(busy)return;
- $('lastTest').hidden=!current;mode='';document.documentElement.style.overflow="";$('shade').hidden=true;['viewport','head','dock','pop'].forEach(k=>$(k).inert=false);
+ $('lastTest').hidden=true;mode='';document.documentElement.style.overflow="";$('shade').hidden=true;['viewport','head','dock','pop'].forEach(k=>$(k).inert=false);
  if(restore&&focus&&focus.isConnected)focus.focus({preventScroll:true})
 }
 function updateCount(){
@@ -488,7 +488,7 @@ function review(e){
  $('copyText').hidden=true;$('copied').textContent='';
  $('desc').textContent=active().map(i=>items[i].name+(items[i].pack>1?' (набор по '+items[i].pack+' шт.)':'')+' · '+unit(i,qty[i])+' · '+cost(i,qty[i])).join('\n')+'\n\n'+(delivery?'Доставка':'Самовывоз')+' · '+d.split('-').reverse().join('.')+' в '+t+' МСК\n'+(delivery?address:$('place').textContent)+[name,phone,note&&'Комментарий — '+note].filter(Boolean).map(x=>'\n'+x).join('');
  $('copyText').value='Здравствуйте! Можно заказать?\n\n'+$('desc').textContent+'\n\nСумма за десерты — '+total()+'.'+(delivery?' Уточните, пожалуйста, стоимость доставки.':'');
- $('reviewCost').textContent=total();refreshReview();show('review','Проверка заказа')
+ $('reviewCost').textContent=total();cart()
 }
 $('copyOrder').onclick=async()=>{
  const box=$('copyText'),status=$('copied');
