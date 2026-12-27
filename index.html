@@ -495,90 +495,25 @@ $('copyOrder').onclick=async()=>{
  try{await navigator.clipboard.writeText(box.value);status.textContent='Заказ скопирован. Вставьте его в сообщение.'}
  catch(e){box.hidden=false;box.focus();box.select();box.setSelectionRange(0,box.value.length);status.textContent='Выделите текст и нажмите «Скопировать».'}
 };
-const endpoint='https://papa-doma-bot.gasoanirakli.workers.dev';
-let access=crypto.randomUUID();
-try{access=sessionStorage.getItem('pd-session')||access;sessionStorage.setItem('pd-session',access)}catch{}
+let busy=false;
 const checkoutButton=$('checkout');
-checkoutButton.disabled=true;checkoutButton.textContent='Проверяем приём заказов…';
-fetch(endpoint+'/availability',{cache:'no-store'}).then(r=>r.json()).then(o=>{
-checkoutButton.disabled=!o.open;checkoutButton.textContent=o.open?'Выбрать способ получения':'Приём заказов временно закрыт'
-}).catch(()=>{checkoutButton.textContent='Заказы недоступны · обновите страницу'});
-let busy=false,timer=0,current='',monitoring=false;
-const memory='pd-order:'+access;
-try{current=sessionStorage.getItem(memory)||''}catch{}
-const track=$('track'),badge=$('lastTest');
-const finished=s=>s==='done'||s==='no'||s==='failed'||s==='unknown';
-const inflight=s=>s==='sending'||s==='missing';
-function save(id){
- current=id;
- try{sessionStorage.setItem(memory,id)}catch{}
-}
-async function api(path,data){
- const ctl=new AbortController(),timeout=setTimeout(()=>ctl.abort(),16000);
+checkoutButton.textContent='Тест в Telegram · не готовить';
+const report=document.createElement('p');
+report.setAttribute('role','status');
+checkoutButton.before(report);
+report.textContent='Пробная корзина. Отправятся только десерты и сумма.';
+async function testCart(){
+ if(busy||!active().length)return;
+ busy=true;checkoutButton.disabled=true;
+ report.textContent='Ждём ответ Telegram…';
+ const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),25000);
  try{
-  const r=await fetch(endpoint+path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+access},body:JSON.stringify(data),signal:ctl.signal});
-  const obj=await r.json();if(!r.ok)throw Object.assign(Error(obj.error||'Ошибка связи'),{code:r.status});return obj
- }finally{clearTimeout(timeout)}
+  const res=await fetch('https://script.google.com/macros/s/AKfycbxj_qXUQIdoluSzdSHrWjRmnq4JXDKWPj6nuZmuzRSGezmWf18HOaJRa7K3Vr2tzC_8qA/exec',{method:'POST',credentials:'omit',signal:ctl.signal,body:JSON.stringify({mode:'cart-test',items:active().map(i=>[i,qty[i]])})});
+  const result=await res.json();
+  report.textContent=({sent:'Тест отправлен. Проверьте Telegram.',wait:'Между тестами нужна минута.',limit:'Лимит в 5 тестов исчерпан.',invalid:'Проверьте корзину. До 30 позиций по 99 порций.'})[result.status]||'Нет подтверждения. Проверьте Telegram.';
+ }catch(e){report.textContent='Ответ не получен. Проверьте Telegram перед повтором.'}
+ finally{clearTimeout(timer);busy=false;checkoutButton.disabled=false}
 }
-function refreshReview(){
- $('tracking').textContent='';
- $('toBot').disabled=busy||monitoring;
- $('toBot').textContent=busy?'Отправляем…':monitoring?'Проверяем предыдущую отправку…':'Оформить заказ'
-}
-function schedule(){
- clearTimeout(timer);
- if(current&&!document.hidden)timer=setTimeout(poll,5000)
-}
-function display(r){
- clearTimeout(timer);
- monitoring=inflight(r.state);
- badge.hidden=!!mode;badge.textContent='Заказ №'+r.id+' · '+r.label;
- track.textContent=r.label;
- $('ticket').textContent='Заказ №'+r.id;
- $('hint').textContent=({fresh:'Заказ отправлен. Ожидаем подтверждения.',yes:'Заказ принят. Статус обновится здесь.',cook:'Идёт приготовление. Оставьте страницу открытой.',done:r.delivery?'Заказ готов к передаче курьеру.':'Заказ можно забирать.',no:'Заказ отклонён. Можно оформить другой.',failed:'Telegram не принял сообщение. Свяжитесь с кондитерской.',unknown:'Свяжитесь с кондитерской перед повторным заказом.',sending:'Ждём подтверждения Telegram.'})[r.state]||'';
- $('again').hidden=!finished(r.state);
- $('again').textContent=amount()?'Вернуться к корзине':'Вернуться в меню';
- if(mode==='review')refreshReview();
- if(!finished(r.state))schedule()
-}
-function disconnected(e){
- track.textContent='Статус пока недоступен';
- $('hint').textContent=e.code===401?'Обновите страницу.':e.code===404?'Заказ не найден. Свяжитесь с кондитерской перед повторной отправкой.':'Проверяем связь. Не отправляйте заказ повторно.';
- badge.hidden=!!mode;badge.textContent='Проверить отправку';
- if(e.code===404||e.code===401){monitoring=false;$('again').hidden=false;$('again').textContent='К корзине'}
- else schedule()
-}
-async function poll(){
- const id=current;if(!id||busy)return;
- clearTimeout(timer);
- try{const r=await api('/status',{ref:id});if(current===id)display(r)}
- catch(e){if(current===id)disconnected(e)}
-}
-function ticket(){show('progress','Статус заказа')}
-badge.onclick=()=>{ticket();poll()};
-$('recheck').onclick=poll;
-$('again').onclick=()=>{hide();if(amount())cart();else sectionGo(1)};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&current)poll()});
-if(current){monitoring=true;badge.hidden=false;badge.textContent='Последний заказ';ticket();poll()}
-$('toBot').onclick=async()=>{
- if(!access||busy||monitoring)return;
- const data={date:$('date').value,time:$('time').value,items:active().map(i=>[i,qty[i]]),delivery:!!delivery,address:delivery?$('address').value:'',name:$('customer').value,phone:$('phone').value,note:$('comment').value};
- if(!data.items.length)return cart();
- busy=true;clearTimeout(timer);refreshReview();
- const id=crypto.randomUUID(),old=current;save(id);
- $('tracking').textContent='Отправляем…';
- try{
-  const result=await api('/order',{...data,ref:id});
-  if(!['failed','unknown'].includes(result.state)){
-   for(const [i,n] of data.items)qty[i]=Math.max(0,qty[i]-n);
-   draw();$('form').reset();$('copyText').value='';$('desc').textContent=''
-  }
-  display(result);ticket()
- }catch(e){
-  if(e.code&&e.code<500){save(old);$('tracking').textContent=e.message;if(old)schedule()}
-  else{monitoring=true;disconnected(e);ticket()}
- }finally{busy=false;$('toBot').disabled=monitoring;$('toBot').textContent='Оформить заказ'}
-};
 const sortIcon=$('sort').innerHTML;
 $('burger').onclick=()=>pop($('pop').hidden);
 window.addEventListener('scroll',()=>{if(!$('pop').hidden)pop(false)},{passive:true});
@@ -589,7 +524,7 @@ $('minus').onclick=()=>{count=Math.max(1,count-1);updateCount()};
 $('plus').onclick=()=>{count=Math.min(99,count+1);updateCount()};
 $('put').onclick=()=>{change(sel,count);cart()};
 $('more').onclick=()=>{if(section===1)hide();else sectionGo(1)};
-$('date').onchange=times;$('checkout').onclick=checkout;$('edit').onclick=checkout;$('form').onsubmit=review;
+$('date').onchange=times;$('checkout').onclick=testCart;$('edit').onclick=checkout;$('form').onsubmit=review;
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');
  if(!e.target.closest('#pop')&&!e.target.closest('#burger'))pop(false);
