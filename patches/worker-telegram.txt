@@ -1,0 +1,26 @@
+  // Внутри /telegram после проверки X-Telegram-Bot-Api-Secret-Token перед try{await incoming...
+  const pdQuery = (await req.clone().json()).callback_query;
+  if (pdQuery?.data?.startsWith("pd:")) {
+    if (!admin || String(pdQuery.from?.id) !== admin ||
+        String(pdQuery.message?.chat?.id) !== admin ||
+        pdQuery.message?.chat?.type !== "private") {
+      await tg("answerCallbackQuery", {callback_query_id:pdQuery.id,text:"Нет доступа"});
+      return new Response("OK");
+    }
+    try {
+      const key = await digest("pd-orders-v4:" + token);
+      const target = "https://script.google.com/macros/s/AKfycbxj_qXUQIdoluSzdSHrWjRmnq4JXDKWPj6nuZmuzRSGezmWf18HOaJRa7K3Vr2tzC_8qA/exec/tg/" + key;
+      const result = await fetch(target, {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({callback_query:{
+          id:pdQuery.id, data:pdQuery.data, from:{id:pdQuery.from.id},
+          message:{message_id:pdQuery.message.message_id,chat:{id:pdQuery.message.chat.id}}
+        }}), signal:AbortSignal.timeout(12000)
+      });
+      if (!result.ok || new URL(result.url).hostname === "accounts.google.com") throw Error();
+      return new Response("OK");
+    } catch {
+      await tg("answerCallbackQuery",{callback_query_id:pdQuery.id,text:"Нет связи. Проверьте статус на сайте."}).catch(()=>{});
+      return new Response("OK");
+    }
+  }
