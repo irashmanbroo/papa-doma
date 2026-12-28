@@ -476,7 +476,10 @@ function checkout(){
  if(current&&monitoring)return ticket();
  if(!amount())return cart();
  let today=now()[0];$('date').min=today;if(!slots($('date').value).length)$('date').value=slots(today).length?today:new Date(Date.now()+97200000).toISOString().slice(0,10);
- if(demo)for(const [field,value] of Object.entries({customer:'Тест',phone:'0000000000',address:'Тестовая улица, 1',comment:''})){const el=$(field);el.value=value;el.readOnly=true}
+ if(demo&&!$('customer').dataset.seeded){
+   $('customer').dataset.seeded='1';
+   $('customer').value='Тест';$('phone').value='0000000000';$('address').value='Тестовая улица, 1';
+ }
  method(delivery);times();$('cost').textContent=total();show('order','Оформить заказ')
 }
 function review(e){
@@ -503,7 +506,7 @@ let access=crypto.randomUUID();
 try{access=sessionStorage.getItem('pd-session')||access;sessionStorage.setItem('pd-session',access)}catch{}
 const checkoutButton=$('checkout');
 checkoutButton.textContent=demo?'Тест · выбрать способ получения':'Выбрать способ получения';
-$('form').querySelector('.info').textContent=demo?'Пробный заказ. Контакты вымышленные. Готовить не будут.':'Онлайн-оплаты нет. Дождитесь подтверждения заказа.';
+$('form').querySelector('.info').textContent=demo?'Тест · не готовить. Поля можно менять. Вместо имени, телефона и адреса отправим пример, комментарий не отправим.':'Онлайн-оплаты нет. Дождитесь подтверждения заказа.';
 let busy=false,timer=0,current='',monitoring=false;
 const memory='pd-v3:'+access;
 try{current=sessionStorage.getItem(memory)||''}catch{}
@@ -569,7 +572,7 @@ $('toBot').onclick=async()=>{
  const id=crypto.randomUUID(),old=current;save(id);
  $('tracking').textContent='Отправляем…';
  try{
-  const result=await api('/order',{...data,ref:id});
+  const result=await api('/order',{...data,...(demo?{name:'Тест',phone:'0000000000',address:data.delivery?'Тестовая улица, 1':'',note:''}:{}),ref:id});
   if(!['failed','unknown'].includes(result.state)){
    for(const [i,n] of data.items)qty[i]=Math.max(0,qty[i]-n);
    draw();$('form').reset();$('copyText').value='';$('desc').textContent=''
