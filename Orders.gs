@@ -8,27 +8,26 @@ const live_ = () => props_().getProperty("PD_MODE")==="LIVE";
 const json_ = obj => ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 const uuid_ = s => typeof s==="string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(s);
 const valid_ = r => r && Date.now()-r.ts<172800000;
-function page_(content) {
-  return HtmlService.createHtmlOutput('<main style="font:20px system-ui;margin:12% 6%;color:#362313">'+content+'</main>').addMetaTag("viewport","width=device-width, initial-scale=1");
+function doGet(){return HtmlService.createHtmlOutput("Папа Дома · сервер работает")}
+
+function setupTelegram(){
+  const props=props_();
+  if(!props.getProperty("BOT_TOKEN")||!props.getProperty("CHAT_ID"))throw Error("Проверьте BOT_TOKEN и CHAT_ID");
+  const info=telegram_("getWebhookInfo",{});
+  if(!info.ok)throw Error("Не удалось проверить подключение");
+  const key=props.getProperty("PD_HOOK")||Utilities.getUuid();
+  const url=PD_URL+"/tg/"+key;
+  if(info.result.url&&info.result.url!==url)throw Error("У бота уже есть другой webhook. Сначала проверьте его назначение.");
+  props.setProperty("PD_HOOK",key);
+  if(!telegram_("setWebhook",{url,allowed_updates:["callback_query"]}).ok)throw Error("Не удалось подключить Telegram");
 }
-function doGet(e) {
-  const p=e && e.parameter || {};
-  if (!p.key) return ContentService.createTextOutput("Папа Дома — сервер работает!");
-  const r=staffOrder_(p);
-  if (!r) return page_("Действие недоступно или уже выполнено.");
-  return page_('<h2>Папа Дома · №'+r.id+'</h2><p>'+(r.demo?'Тест · не готовить<br>':'')+names_[r.state]+'</p>'+
-    '<form target="_top" method="post" action="'+PD_URL+'">'+
-    ["ref","key","action"].map(k=>'<input type="hidden" name="'+k+'" value="'+p[k]+'">').join("")+
-    '<button style="font:inherit;background:#54260e;color:white;border:0;border-radius:20px;padding:15px 25px">'+caption_(r,p.action)+'</button></form>');
-}
-function staffOrder_(p) {
-  if(!uuid_(p.ref)||!uuid_(p.key)) return null;
-  const r=JSON.parse(props_().getProperty("pd:"+p.ref)||"null");
-  return valid_(r)&&r.key===p.key&&(next_[r.state]||[]).includes(p.action)?r:null;
-}
+
 function caption_(r,a){return a==="done"&&r.delivery?"Готов для курьера":actions_[a]}
 function buttons_(r){
-  return {inline_keyboard:(next_[r.state]||[]).map(a=>[{text:caption_(r,a),url:PD_URL+"?ref="+r.ref+"&key="+r.key+"&action="+a}])};
+  const button=(text,a)=>({text,callback_data:["pd",r.ref,r.state,a].join(":")});
+  const rows=(next_[r.state]||[]).map(a=>[button(caption_(r,a),a)]);
+  if(r.state!=="fresh")rows.unshift([button("• "+(r.state==="done"&&r.delivery?"Готов для курьера":names_[r.state]),"status")]);
+  return {inline_keyboard:rows};
 }
 function telegram_(method,payload){
   const token=props_().getProperty("BOT_TOKEN");
@@ -42,28 +41,43 @@ function result_(r){
   const state=r.state==="sending"&&Date.now()-r.ts>45000?"unknown":r.state;
   return json_({id:r.id,state:state,delivery:r.delivery,label:state==="done"&&r.delivery?"Готов для курьера":names_[state]});
 }
-function update_(p){
-  const r=staffOrder_(p);
-  if(!r)return page_("Статус уже изменился или ссылка устарела.");
-  r.state=p.action;
-  r.key=Utilities.getUuid();
-  props_().setProperty("pd:"+r.ref,JSON.stringify(r));
-  const markup=buttons_(r);
-  markup.inline_keyboard.unshift([{text:"• "+(r.state==="done"&&r.delivery?"Готов для курьера":names_[r.state]),url:PD_URL}]);
-  let ok=false;
-  try { ok=telegram_("editMessageReplyMarkup",{chat_id:r.chat,message_id:r.mid,reply_markup:markup}).ok; }catch(err){}
-  return page_("Заказ №"+r.id+" · "+names_[r.state]+(ok?". Вернитесь в Telegram.":". Кнопки в Telegram не обновились."));
+function callback_(q){
+  const m=q.message;
+  const [prefix,ref,state,action]=String(q.data||"").split(":");
+  const props=props_(),chat=props.getProperty("CHAT_ID");
+  const answer=text=>telegram_("answerCallbackQuery",{callback_query_id:q.id,text});
+  if(!m||!m.chat||!q.from||String(m.chat.id)!==chat||
+     String(q.from.id)!==(props.getProperty("STAFF_ID")||chat)||
+     prefix!=="pd"||!uuid_(ref))return answer("Действие недоступно");
+  const lock=LockService.getScriptLock();
+  if(!lock.tryLock(4000))return answer("Повторите через несколько секунд");
+  try{
+    const r=JSON.parse(props.getProperty("pd:"+ref)||"null");
+    if(!valid_(r)||r.chat!==chat||r.mid!==m.message_id||r.demo===live_())return answer("Заказ недоступен");
+    const changed=r.state===state&&(next_[r.state]||[]).includes(action);
+    if(changed){
+      r.state=action;
+      props.setProperty("pd:"+ref,JSON.stringify(r));
+    }
+    const label=r.state==="done"&&r.delivery?"Готов для курьера":names_[r.state];
+    try{answer("№"+r.id+" · "+label)}catch(ignore){}
+    if(changed||state!==r.state)telegram_("editMessageReplyMarkup",{chat_id:r.chat,message_id:r.mid,reply_markup:buttons_(r)});
+  }finally{lock.releaseLock()}
 }
 function doPost(e){
+  if(e&&e.pathInfo){
+    const secret=props_().getProperty("PD_HOOK");
+    if(secret&&e.pathInfo==="tg/"+secret&&e.postData&&e.postData.contents.length<50000){
+      const update=JSON.parse(e.postData.contents);
+      if(update.callback_query)callback_(update.callback_query);
+    }
+    return HtmlService.createHtmlOutput("ok");
+  }
   const lock=LockService.getScriptLock();
   const error=(code,error)=>json_({code,error});
   const invalid=()=>error(400,"Проверьте состав заказа и данные получения.");
   try {
     if(!e||!e.postData||e.postData.contents.length>6000)return invalid();
-    if(e.parameter && e.parameter.key){
-      if(!lock.tryLock(5000))return page_("Попробуйте ещё раз.");
-      return update_(e.parameter);
-    }
     const data=JSON.parse(e.postData.contents);
     if(!uuid_(data.ref)||!uuid_(data.access))return invalid();
     const props=props_(), k="pd:"+data.ref;
@@ -115,7 +129,7 @@ function doPost(e){
       const all=props.getProperties();
       Object.keys(all).filter(x=>x.startsWith("pd:")&&!valid_(JSON.parse(all[x]))).forEach(x=>props.deleteProperty(x));
     }
-    const r={id,ts,demo,access:data.access,ref:data.ref,key:Utilities.getUuid(),state:"sending",delivery:data.delivery,chat:props.getProperty("CHAT_ID")};
+    const r={id,ts,demo,access:data.access,ref:data.ref,state:"sending",delivery:data.delivery,chat:props.getProperty("CHAT_ID")};
     const text=(demo?"🧪 ТЕСТ · НЕ ГОТОВИТЬ":"ПАПА ДОМА")+" · №"+id+"\n\n"+lines.join("\n")+
       "\nЗа десерты — "+(estimate?"от ":"")+sum+" ₽\n"+(data.delivery?"Доставка · стоимость отдельно\n"+address:"Самовывоз")+
       "\n"+data.date.split("-").reverse().join(".")+" в "+data.time+" МСК\nИмя — "+name+"\nТелефон — "+phone+(note?"\nКомментарий — "+note:"");
