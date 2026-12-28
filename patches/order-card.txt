@@ -1,0 +1,47 @@
+  // Папа Дома · оформление заказов
+  const rows = payload.reply_markup?.inline_keyboard;
+  if (rows && (method === "sendMessage" || method === "editMessageReplyMarkup")) {
+    for (const row of rows) for (const b of row) {
+      if (!b.callback_data?.startsWith("pd:")) continue;
+      const action = b.callback_data.split(":")[3];
+      const icon = {yes:"🟢", no:"🔴", done:"✅", cook:"👨‍🍳"}[action];
+      if (icon) b.text = icon + " " + b.text;
+    }
+  }
+
+  if (method === "sendMessage" && rows && payload.text) {
+    const parts = payload.text.split("\n");
+    const title = /^ПАПА ДОМА · №(\d+)$/.exec(parts[0]);
+    const i = parts.findIndex(line => line.startsWith("За десерты — "));
+    if (title && i > 2) {
+      const delivery = parts[i+1].startsWith("Доставка");
+      const j = i + (delivery ? 3 : 2);
+      const when = parts[j]?.split(" в ");
+      if (when?.length === 2 && parts[j+1]?.startsWith("Имя — ") &&
+          parts[j+2]?.startsWith("Телефон — ")) {
+        const bold = [];
+        let card = "";
+        const line = (value, strong = false) => {
+          if (strong) bold.push({type:"bold", offset:card.length, length:value.length});
+          card += value + "\n";
+        };
+        line("🛍 Заказ №" + title[1], true);
+        line((delivery ? "🚗 Доставка" : "📦 Самовывоз") + " · " + when[0] + " в " + when[1], true);
+        if (delivery) line("📍 " + parts[i+2]);
+        line("");
+        line("🍰 Состав заказа", true);
+        for (const item of parts.slice(2,i)) line("• " + item);
+        line("");
+        line("💰 " + (delivery ? "За десерты" : "Итого") + " — " + parts[i].slice("За десерты — ".length), true);
+        if (delivery) line("Доставка оплачивается отдельно");
+        line("");
+        line("👤 " + parts[j+1].slice("Имя — ".length));
+        line("📞 " + parts[j+2].slice("Телефон — ".length));
+        if (parts[j+3]) line("💬 " + parts[j+3].replace(/^Комментарий — /,""));
+        if (card.length <= 4096) {
+          payload.text = card.trimEnd();
+          payload.entities = bold;
+        }
+      }
+    }
+  }
