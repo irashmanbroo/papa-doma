@@ -1,0 +1,22 @@
+
+// Кнопки заказов сайта. Добавить в самый конец OrdersV4.gs.
+next_.yes = ["done"];
+actions_.done = "Готово";
+
+function connectOrders() {
+  const p = props_();
+  const token = (p.getProperty("BOT_TOKEN") || "").trim();
+  const bot = telegram_("getMe", {});
+  if (!token || !bot.ok || bot.result.username.toLowerCase() !== "papadoma107aordersbot")
+    throw Error("Проверьте бота");
+  const info = telegram_("getWebhookInfo", {});
+  if (!info.ok || info.result.url !== "https://papa-doma-bot.gasoanirakli.workers.dev/telegram")
+    throw Error("Проверьте адрес Cloudflare. Настройки не изменены.");
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
+      "pd-orders-v4:" + token, Utilities.Charset.UTF_8);
+  const key = bytes.map(n => (n & 255).toString(16).padStart(2, "0")).join("");
+  const old = p.getProperty("PD_HOOK");
+  if (old && old !== key) throw Error("Уже есть другой ключ. Настройки не изменены.");
+  p.setProperty("PD_HOOK", key);
+  Logger.log("Ключ подготовлен. Подключение Telegram осталось на Cloudflare.");
+}
